@@ -1,0 +1,10 @@
+# Config bawaan image. Setiap kunci bisa ditimpa dengan env FIGCRAFT_SERVER_<KUNCI>
+# (mis. FIGCRAFT_SERVER_PUBLIC_URL). Daftar kunci: docs/server.md upstream.
+#
+# team_files + team_publish: workspace pribadi. Siapa pun yang menjangkau server
+# bisa publish dan melihat daftar file. Karena itu port container tidak
+# dipublikasikan ke host; Traefik hanya membuka /app (basic auth) dan WebSocket.
+listen = "0.0.0.0:47900"
+data = "/data"
+team_files = "edit"
+team_publish = true

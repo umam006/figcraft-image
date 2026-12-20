@@ -1,0 +1,78 @@
+name: check-upstream
+
+# Tiap hari mengecek rilis stabil terbaru storytold/figcraft (tanpa draft,
+# prerelease dan nightly). Kalau lebih baru dari figcraft.env, buka PR yang
+# menaikkan versinya. Merge PR itu = build dan push image versi baru.
+#
+# SuperGateway tidak dicek di sini; naikkan SUPERGATEWAY_VERSION secara manual.
+#
+# Butuh: Settings > Actions > General > Workflow permissions >
+#        "Allow GitHub Actions to create and approve pull requests".
+# Opsional: secret BOT_TOKEN (fine-grained PAT: contents + pull requests write)
+# supaya workflow build ikut jalan di PR itu.
+on:
+  schedule:
+    - cron: "23 1 * * *" # 08:23 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.BOT_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Bandingkan versi
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . ./figcraft.env
+          latest="$(gh api 'repos/storytold/figcraft/releases?per_page=30' --jq '
+            [ .[] | select(.draft == false and .prerelease == false)
+                  | select(.tag_name | test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                  | select([.assets[].name] | index("SHA256SUMS.txt"))
+                  | .tag_name ][0] // empty')"
+          latest="${latest#v}"
+          echo "sekarang=$FIGCRAFT_VERSION upstream=${latest:-?}"
+          if [ -z "$latest" ]; then
+            echo "Tidak menemukan rilis stabil."; echo "bump=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          newest="$(printf '%s\n%s\n' "$FIGCRAFT_VERSION" "$latest" | sort -V | tail -1)"
+          if [ "$latest" != "$FIGCRAFT_VERSION" ] && [ "$newest" = "$latest" ]; then
+            echo "bump=true" >> "$GITHUB_OUTPUT"
+            echo "version=$latest" >> "$GITHUB_OUTPUT"
+            echo "current=$FIGCRAFT_VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "bump=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Buka PR
+        if: steps.check.outputs.bump == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.check.outputs.version }}
+          CURRENT: ${{ steps.check.outputs.current }}
+        run: |
+          set -euo pipefail
+          branch="bump/figcraft-$VERSION"
+          if gh pr list --head "$branch" --state open --json number --jq 'length' | grep -qv '^0$'; then
+            echo "PR untuk $VERSION sudah ada."; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          scripts/bump-version.sh "$VERSION"
+          git commit -am "FigCraft $CURRENT -> $VERSION"
+          git push --force -u origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "FigCraft $CURRENT -> $VERSION" \
+            --body "Rilis upstream: https://github.com/storytold/figcraft/releases/tag/v$VERSION
+
+          Merge PR ini untuk membangun dan push image \`$VERSION\`. Baca catatan rilisnya dulu: FigCraft masih alpha. Server, web UI, dan figcraft-cli harus satu versi."

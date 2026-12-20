@@ -1,0 +1,68 @@
+# Stack Swarm. Salin, isi env, lalu:
+#   set -a; . ./figcraft.env; . ./.env.deploy; set +a
+#   envsubst < docker-stack.example.yml | docker stack deploy -c - figcraft
+#
+# .env.deploy (jangan di-commit) minimal:
+#   FIGCRAFT_HOST=fig.example.com
+#   FIGCRAFT_IMAGE=ghcr.io/umam006/figcraft:0.21.0-3
+#   FIGCRAFT_MCP_API_KEY=...
+#   FIGCRAFT_GOOGLE_CLIENT_ID=...
+#   FIGCRAFT_GOOGLE_CLIENT_SECRET=...
+#   FIGCRAFT_GOOGLE_ALLOWED_EMAILS=anda@example.com,rekan@example.com
+#   FIGCRAFT_PUBLIC_ORIGIN=https://fig.example.com
+#   TRAEFIK_NETWORK=traefik
+#   FIGCRAFT_INTERNAL_NETWORK=paperclip-internal
+#   TRAEFIK_ENTRYPOINT=websecure
+#   TRAEFIK_CERTRESOLVER=letsencrypt
+#
+# Satu replica: figcraft-server mengunci direktori data.
+# Port tidak dipublikasikan. Traefik meneruskan hostname ke nginx.
+# Login Google dan cookie menjaga /app dan sesi live. MCP hanya di overlay internal.
+
+services:
+  figcraft:
+    image: ${FIGCRAFT_IMAGE}
+    environment:
+      FIGCRAFT_MCP_API_KEY: ${FIGCRAFT_MCP_API_KEY}
+      FIGCRAFT_GOOGLE_CLIENT_ID: ${FIGCRAFT_GOOGLE_CLIENT_ID}
+      FIGCRAFT_GOOGLE_CLIENT_SECRET: ${FIGCRAFT_GOOGLE_CLIENT_SECRET}
+      FIGCRAFT_GOOGLE_ALLOWED_EMAILS: ${FIGCRAFT_GOOGLE_ALLOWED_EMAILS}
+      FIGCRAFT_PUBLIC_ORIGIN: ${FIGCRAFT_PUBLIC_ORIGIN}
+      FIGCRAFT_SERVER_URL: wss://${FIGCRAFT_HOST}/
+      FIGCRAFT_WORKSPACE: "on"
+      FIGCRAFT_SERVER_PUBLIC_URL: wss://${FIGCRAFT_HOST}/
+      FIGCRAFT_SERVER_WEB_URL: https://${FIGCRAFT_HOST}/app/
+      FIGCRAFT_PUBLIC_WS_URL: wss://${FIGCRAFT_HOST}/
+      FIGCRAFT_SERVER_TRUSTED_PROXY: "127.0.0.1"
+      FIGCRAFT_SERVER_TEAM_FILES: edit
+      FIGCRAFT_SERVER_TEAM_PUBLISH: "true"
+    volumes:
+      - figcraft-data:/data
+      - figcraft-work:/work/designs
+    networks:
+      - traefik
+      - internal
+    deploy:
+      replicas: 1
+      restart_policy:
+        condition: any
+      labels:
+        - traefik.enable=true
+        - traefik.docker.network=${TRAEFIK_NETWORK}
+        - traefik.http.routers.figcraft.rule=Host(`${FIGCRAFT_HOST}`)
+        - traefik.http.routers.figcraft.entrypoints=${TRAEFIK_ENTRYPOINT}
+        - traefik.http.routers.figcraft.tls=true
+        - traefik.http.routers.figcraft.tls.certresolver=${TRAEFIK_CERTRESOLVER}
+        - traefik.http.services.figcraft.loadbalancer.server.port=8080
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NETWORK}
+  internal:
+    external: true
+    name: ${FIGCRAFT_INTERNAL_NETWORK}
+
+volumes:
+  figcraft-data:
+  figcraft-work:
