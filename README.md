@@ -1,94 +1,110 @@
 # figcraft-image
 
-Satu image untuk menjalankan FigCraft di server: `figcraft-server`, web UI, dan MCP headless
-yang dibungkus [SuperGateway](https://github.com/supercorp-ai/supergateway) menjadi Streamable HTTP.
-Paperclip di Swarm memanggil MCP lewat jaringan internal. Anda mereview hasilnya dari HP lewat web UI.
+One image that runs FigCraft on a server: `figcraft-server`, the web UI, and headless MCP
+wrapped by [SuperGateway](https://github.com/supercorp-ai/supergateway) as Streamable HTTP.
+Paperclip on Swarm calls MCP over the internal network. You review the result from a phone
+through the web UI.
 
-Image dibangun dari artefak rilis resmi [storytold/figcraft](https://github.com/storytold/figcraft)
-dan SuperGateway, diverifikasi dengan `SHA256SUMS` masing-masing rilis, lalu di-push ke GHCR oleh
-GitHub Actions.
+The image is built from official [storytold/figcraft](https://github.com/storytold/figcraft)
+and SuperGateway release artifacts, checked against each release `SHA256SUMS`, and pushed to
+GHCR by GitHub Actions.
 
 | | |
 |---|---|
 | Repo | `github.com/umam006/figcraft-image` (public) |
 | Image | `ghcr.io/umam006/figcraft` |
-| Port di dalam container | `47900` WebSocket, `8080` web `/app`, `8000` MCP `/mcp` |
+| Ports inside the container | `47900` WebSocket, `8080` web `/app`, `8000` MCP `/mcp` |
 
-## Tag
+## Tags
 
-| Tag | Arti |
+| Tag | Meaning |
 |---|---|
-| `0.21.0-3` | Versi FigCraft + revisi packaging. Pakai ini di server. |
-| `0.21.0` | Packaging terbaru untuk versi itu |
-| `0.21` | Versi patch terbaru dari seri 0.21 |
-| `latest` | Versi di `figcraft.env` branch `main` |
+| `0.21.0-3` | FigCraft version plus packaging revision. Use this on the server. |
+| `0.21.0` | Latest packaging for that version |
+| `0.21` | Latest patch in the 0.21 series |
+| `latest` | Version in `figcraft.env` on `main` |
 
-Versi **di-pin**, tidak diambil `latest` saat build. Server, web UI, dan `figcraft-cli` harus satu versi.
-Workflow **check-upstream** mengecek rilis stabil FigCraft setiap hari dan membuka PR. Merge PR =
-image baru di-build, diuji, dan di-push. SuperGateway dinaikkan manual di `figcraft.env`.
+Versions are **pinned**. The build does not pull `latest`. Server, web UI, and `figcraft-cli`
+must be the same version. The **check-upstream** workflow checks for a stable FigCraft release
+every day and opens a PR. Merging that PR builds, tests, and pushes a new image. SuperGateway
+is bumped by hand in `figcraft.env`.
 
-Naikkan FigCraft manual: `scripts/bump-version.sh 0.22.0`.
+Bump FigCraft by hand with `scripts/bump-version.sh 0.22.0`.
 
-## Isi container
+## What the container runs
 
-Empat proses, diawasi entrypoint. Salah satu mati, container berhenti dan Swarm menjadwalkan ulang.
+Four processes, supervised by the entrypoint. If one exits, the container stops and Swarm
+schedules it again.
 
-- `figcraft-server` menyimpan file dan sesi live di volume `/data`. Hanya bisa dihubungi dari dalam container.
-- nginx menyajikan web UI di `/app/` dan meneruskan sesi live di `/`.
-- Login Google menjaga `/app` dan sesi live. Hanya email di daftar izin yang mendapat cookie. FigCraft 0.21 belum punya akun, jadi nama di editor tetap nama FigCraft.
-- SuperGateway menyajikan `figcraft-cli mcp --headless` di `/mcp`, mode stateful, wajib API key.
+- `figcraft-server` stores files and live sessions on the `/data` volume. It is reachable only
+  from inside the container.
+- nginx serves the web UI at `/app/` and forwards the live session at `/`.
+- Google login guards `/app` and the live session. Only emails on the allowlist get a cookie.
+  FigCraft 0.21 has no accounts, so names in the editor stay FigCraft names.
+- SuperGateway serves `figcraft-cli mcp --headless` at `/mcp`, in stateful mode, and requires
+  an API key.
 
-Sesi headless hanya mengedit memorinya sampai file di-publish atau di-join ke server.
-Setelah itu dokumen di server menjadi sumber kebenaran, dan web UI yang membuka file yang sama
-melihat perubahan live.
+A headless session edits memory until the file is published or joined on the server. After
+that, the server document is the source of truth, and a web UI that has the same file open
+sees the edits live.
+
+Open the editor at `/app/`. The site root `/` is the live-session path. If you open the bare
+hostname while logged out, login returns you to `/`. Go to `/app/` after signing in.
 
 ## GitHub
 
-1. Repo public. Push ke `main` memicu workflow **build**.
-2. **Settings > Actions > General > Workflow permissions**: *Read and write*, dan centang
+1. The repo is public. A push to `main` starts the **build** workflow.
+2. **Settings > Actions > General > Workflow permissions**: *Read and write*, and enable
    *Allow GitHub Actions to create and approve pull requests*.
-3. Setelah push image pertama, buka package `figcraft` di GHCR dan ubah visibility ke **public**,
-   supaya node Swarm bisa pull tanpa login. Package baru sering masih private meski repo public.
-4. Opsional: secret `BOT_TOKEN` supaya PR bump otomatis ikut menjalankan build.
+3. After the first image push, open the `figcraft` package on GHCR and set visibility to
+   **public**, so Swarm nodes can pull without logging in. A new package is often still
+   private even when the repo is public.
+4. Optional: secret `BOT_TOKEN` so automatic bump PRs also run the build.
 
-Jangan taruh API key MCP, client secret Google, daftar email, atau hostname produksi di repo.
+Do not put the MCP API key, Google client secret, email allowlist, or production hostname in
+the repo.
 
-## Deploy di Swarm + Traefik
+## Deploy on Swarm + Traefik
 
-Pakai Traefik yang sudah ada. Tidak ada Caddy.
+Use the Traefik instance that is already running. There is no Caddy.
 
-Satu hostname, misalnya `fig.example.com`:
+One hostname, for example `fig.example.com`:
 
-- `https://fig.example.com/app/` editor, setelah login
-- `wss://fig.example.com/` sesi live, cookie login yang sama
-- MCP **tidak** dibuka ke Traefik. Paperclip memakai `http://figcraft:8000/mcp` di overlay internal
+- `https://fig.example.com/app/` editor, after login
+- `wss://fig.example.com/` live session, same login cookie
+- MCP is **not** published through Traefik. Paperclip uses `http://<service>:8000/mcp` on a
+  shared overlay
 
-Service satu replica: `figcraft-server` mengunci direktori data. Port tidak dipublikasikan ke host.
+The service runs one replica: `figcraft-server` locks the data directory. Ports are not
+published on the host.
 
-1. Buat overlay internal jika Paperclip belum berbagi jaringan dengan service baru, dan sambungkan
-   Paperclip ke overlay itu.
-2. Siapkan `.env.deploy` di server (jangan di-commit):
+1. Paperclip and FigCraft must share an overlay network. Create an internal overlay if they
+   do not already share one, and attach Paperclip to it. If both services are already on the
+   Traefik overlay, that shared network is enough for Paperclip to reach port `8000`. Any
+   other container on that overlay can also reach the port, so the MCP API key is required.
+2. Prepare `.env.deploy` on the server (do not commit it):
 
    ```sh
    FIGCRAFT_HOST=fig.example.com
    FIGCRAFT_IMAGE=ghcr.io/umam006/figcraft:0.21.0-3
-   FIGCRAFT_MCP_API_KEY=ganti-dengan-kunci-panjang
-   FIGCRAFT_GOOGLE_CLIENT_ID=ganti-dengan-client-id
-   FIGCRAFT_GOOGLE_CLIENT_SECRET=ganti-dengan-client-secret
-   FIGCRAFT_GOOGLE_ALLOWED_EMAILS=anda@example.com,rekan@example.com
+   FIGCRAFT_MCP_API_KEY=replace-with-a-long-key
+   FIGCRAFT_GOOGLE_CLIENT_ID=replace-with-client-id
+   FIGCRAFT_GOOGLE_CLIENT_SECRET=replace-with-client-secret
+   FIGCRAFT_GOOGLE_ALLOWED_EMAILS=you@example.com,teammate@example.com
    FIGCRAFT_PUBLIC_ORIGIN=https://fig.example.com
    TRAEFIK_NETWORK=traefik
-   FIGCRAFT_INTERNAL_NETWORK=nama-overlay-paperclip
+   FIGCRAFT_INTERNAL_NETWORK=paperclip-overlay-name
    TRAEFIK_ENTRYPOINT=websecure
    TRAEFIK_CERTRESOLVER=letsencrypt
    ```
 
-   Nama jaringan, entrypoint, dan certresolver harus sama dengan Traefik yang sudah jalan.
-   `FIGCRAFT_PUBLIC_ORIGIN` tanpa garis miring di akhir. Di Google Cloud, buat OAuth client
-   tipe Web dan daftarkan callback `https://fig.example.com/login/google/callback`.
-   Untuk uji lokal, tambahkan juga `http://127.0.0.1:18080/login/google/callback`.
-   Login web memakai cookie, supaya sesi live tetap jalan di Safari dan HP. FigCraft sendiri
-   belum punya akun: yang lolos login dianggap tim, dan nama di editor tetap nama FigCraft.
+   Network names, entrypoint, and certresolver must match the Traefik instance that is already
+   running. `FIGCRAFT_PUBLIC_ORIGIN` has no trailing slash. In Google Cloud, create a Web OAuth
+   client and register the callback `https://fig.example.com/login/google/callback`.
+   For local testing, also add `http://127.0.0.1:18080/login/google/callback`.
+   Web login uses a cookie so the live session keeps working in Safari and on a phone.
+   FigCraft itself has no accounts: anyone who passes login is treated as the team, and names
+   in the editor stay FigCraft names.
 
 3. Deploy:
 
@@ -97,77 +113,177 @@ Service satu replica: `figcraft-server` mengunci direktori data. Port tidak dipu
    envsubst < docker-stack.example.yml | docker stack deploy -c - figcraft
    ```
 
-4. Di Paperclip, Plugins > MCP server URL: `http://figcraft:8000/mcp`.
-   Sign-in: key/token, header `Authorization: Bearer <FIGCRAFT_MCP_API_KEY>`.
-   Nama host mengikuti nama service di stack (`figcraft_figcraft` jika DNS overlay memakai
-   `stack_service`). Cek dengan `docker service ls`.
+4. Confirm Paperclip and FigCraft share a network, then connect MCP. See
+   [Connect Paperclip to MCP](#connect-paperclip-to-mcp).
 
-5. Dari HP, buka `https://fig.example.com/app/`, lalu masuk dengan akun Google yang ada di daftar izin.
-   Halaman masuk ke Home, Online. File yang agen publish muncul di daftar tim.
+5. From a phone, open `https://fig.example.com/app/` and sign in with a Google account on the
+   allowlist. The page opens Home, Online. Files the agent publishes appear in the team list.
 
-`team_publish` berarti siapa pun yang menjangkau server kolaborasi bisa publish dan edit.
-Karena itu `figcraft-server` tidak dibuka langsung. Traefik hanya sampai ke nginx, dan nginx
-meminta login sebelum `/app` atau sesi live. MCP tetap wajib API key dan hanya di overlay internal.
+`team_publish` means anyone who can reach the collaboration server can publish and edit.
+That is why `figcraft-server` is not exposed directly. Traefik only reaches nginx, and nginx
+asks for login before `/app` or the live session. MCP still requires the API key and stays on
+the internal overlay.
 
-## Alur agen
+## Connect Paperclip to MCP
 
-Setiap sesi MCP mendapat proses `figcraft-cli` sendiri. Satu proses headless punya satu dokumen aktif.
+MCP is reachable only from inside Swarm. `https://fig.example.com/mcp` hits the web login
+gate. Port `8000` is not open to the internet. MCP does not use the Google login cookie.
 
-1. Buat atau buka desain.
-2. `collab.publish` ke `ws://127.0.0.1:47900/` dari dalam container. URL publik `wss://fig.example.com/`
-   dijaga login web, jadi agen di dalam container memakai alamat internal.
-   Tunggu `collab.peers` berstatus `live`.
-3. Edit. Perubahan tersimpan di server setelah dikonfirmasi.
-4. Agen lain, atau sesi MCP berikutnya, `collab.join` dengan edit link file itu.
+The Swarm DNS name follows the stack and service name. For stack `figcraft` and service
+`figcraft`, that is usually `figcraft_figcraft`. Check with `docker service ls`.
 
-Root file agen: `/work/designs`. Server yang boleh dijangkau: loopback container dan
-`FIGCRAFT_PUBLIC_WS_URL`.
+```sh
+docker service inspect figcraft_figcraft --format '{{json .Spec.TaskTemplate.Networks}}'
+docker service inspect paperclip_paperclip --format '{{json .Spec.TaskTemplate.Networks}}'
+```
+
+Both services must share at least one overlay. Then check from the Paperclip task:
+
+```sh
+cid=$(docker ps -q -f name=paperclip_paperclip | head -n 1)
+docker exec "$cid" wget -qO- http://figcraft_figcraft:8000/healthz
+```
+
+In Paperclip:
+
+1. Open Plugins → Add → MCP server URL.
+2. Enter `http://figcraft_figcraft:8000/mcp`, then Continue and Check link.
+3. Sign-in: key or token. Paperclip sends the key as `Authorization: Bearer <FIGCRAFT_MCP_API_KEY>`.
+   Use the same value that is set on the FigCraft stack.
+4. Grant the connection to the agent that will design, and set action permissions. Write
+   actions must be allowed if the agent should edit.
+
+## Agent file access
+
+Each MCP session gets its own `figcraft-cli` process. A new headless session starts with one
+empty document in memory. It does **not** see the team file list that the web UI shows on
+Home, Online. In this confined session, `collab.files {refresh: true}` returns `team: null`.
+
+The agent also cannot open a file by browsing `https://fig.example.com/app/`, and it cannot
+`open_file` under `/data`. Disk roots for the agent are `/work/designs`. From inside the
+container, the collaboration server is `ws://127.0.0.1:47900/`. The public
+`wss://fig.example.com/` URL is behind the web login, so the agent inside the container uses
+the internal address.
+
+A later MCP session is a new process. A file that was already published has to be joined
+again.
+
+### New file
+
+1. Edit the open document. A new session already has an empty document.
+2. Publish to the internal server:
+
+   ```json
+   {"command":"collab.publish","params":{"server":"ws://127.0.0.1:47900/","name":"File name"}}
+   ```
+
+3. Call `collab.peers` until `status` is `live`.
+4. Keep editing. Confirmed changes are stored on the server.
+
+After `live`, open `https://fig.example.com/app/`. The file appears in the team list.
+
+### Existing file
+
+List file IDs on the server:
+
+```sh
+cid=$(docker ps -q -f name=figcraft_figcraft | head -n 1)
+docker exec "$cid" /usr/local/bin/figcraft-server --config /etc/figcraft-server/server.toml files
+```
+
+Example:
+
+```text
+ID                NAME                            PEOPLE  SIZE       CREATED     IDLE  EXPIRES     REPORTS  BY
+47c6a809703f13c5  SIMRS - Design System                0  56.2 MiB   2026-12-20    0d  never             0
+```
+
+`PEOPLE 0` means nobody is in the live session right now. The file is still stored.
+
+Join with that ID, wait until the session is live, then inspect the document:
+
+```json
+{"command":"collab.join","params":{"link":"figcraft://join?server=ws://127.0.0.1:47900/&file=47c6a809703f13c5&team=1"}}
+```
+
+```json
+{"command":"collab.peers","params":{}}
+```
+
+Repeat `collab.peers` until `status` is `live`. If it is `failed`, stop and read `reason`.
+Then call `inspect_document` with `outline: true` and confirm the document name before editing.
+
+### Prompt for the agent
+
+```text
+FigCraft MCP in this container cannot see the team file list.
+Do not open https://fig.example.com or paths under /data.
+Use this server: ws://127.0.0.1:47900/
+
+If the file does not exist yet:
+- edit the open document
+- collab.publish {server: "ws://127.0.0.1:47900/", name: "..."}
+- repeat collab.peers until status is live
+
+If the file already exists, use the ID I give you:
+- collab.join {link: "figcraft://join?server=ws://127.0.0.1:47900/&file=FILE_ID&team=1"}
+- repeat collab.peers until status is live
+- then inspect_document and edit
+```
+
+Replace `FILE_ID` with an ID from the `files` command.
 
 ## Env
 
-| Env | Fungsi |
+| Env | Purpose |
 |---|---|
-| `FIGCRAFT_MCP_API_KEY` | Wajib. Dikirim Paperclip sebagai Bearer. |
-| `FIGCRAFT_GOOGLE_CLIENT_ID` | Wajib. OAuth client ID dari Google Cloud. |
-| `FIGCRAFT_GOOGLE_CLIENT_SECRET` | Wajib. OAuth client secret. Jangan di-commit. |
-| `FIGCRAFT_GOOGLE_ALLOWED_EMAILS` | Wajib. Email yang boleh masuk, dipisah koma. |
-| `FIGCRAFT_PUBLIC_ORIGIN` | Wajib. Origin publik tanpa garis miring akhir, misalnya `https://fig.example.com`. Callback Google dihitung dari nilai ini. |
-| `FIGCRAFT_SERVER_URL` | Ditulis ke meta web, tanpa key. Contoh `wss://fig.example.com/`. |
-| `FIGCRAFT_WORKSPACE` | `on` (default) membuka workspace server. |
-| `FIGCRAFT_PUBLIC_WS_URL` | URL `wss://` publik. Agen di container tetap publish lewat `ws://127.0.0.1:47900/`. |
-| `FIGCRAFT_SERVER_*` | Menimpa `server.toml`, misalnya `FIGCRAFT_SERVER_PUBLIC_URL`. |
+| `FIGCRAFT_MCP_API_KEY` | Required. Paperclip sends it as a Bearer token. |
+| `FIGCRAFT_GOOGLE_CLIENT_ID` | Required. OAuth client ID from Google Cloud. |
+| `FIGCRAFT_GOOGLE_CLIENT_SECRET` | Required. OAuth client secret. Do not commit it. |
+| `FIGCRAFT_GOOGLE_ALLOWED_EMAILS` | Required. Emails allowed to sign in, comma-separated. |
+| `FIGCRAFT_PUBLIC_ORIGIN` | Required. Public origin with no trailing slash, for example `https://fig.example.com`. The Google callback is derived from this value. |
+| `FIGCRAFT_SERVER_URL` | Written into the web meta tag, without a key. Example: `wss://fig.example.com/`. |
+| `FIGCRAFT_WORKSPACE` | `on` (default) opens the server workspace. |
+| `FIGCRAFT_PUBLIC_WS_URL` | Public `wss://` URL. The agent inside the container still publishes through `ws://127.0.0.1:47900/`. |
+| `FIGCRAFT_SERVER_*` | Overrides `server.toml`, for example `FIGCRAFT_SERVER_PUBLIC_URL`. |
 
-Volume `/data` wajib persisten: file, link, dan `server.key`. Volume `/work/designs` menyimpan
-file kerja agen.
+The `/data` volume must persist: files, links, and `server.key`. The `/work/designs` volume
+stores the agent's working files.
 
 ## Backup
 
-`/data` berisi semua file dan kunci server. Cadangkan volume itu secara berkala, dan simpan
-salinannya di luar mesin. Isi server tidak terenkripsi di disk; TLS hanya melindungi perjalanan data.
+`/data` holds every file and the server key. Back up that volume regularly, and keep a copy
+off the machine. Server contents are not encrypted at rest. TLS only protects data in transit.
 
-## Uji lokal
+## Local test
 
-Smoke test tidak memanggil Google:
+The smoke test does not call Google:
 
 ```sh
 docker build -t figcraft:dev .
 scripts/smoke-test.sh figcraft:dev
 ```
 
-Smoke test memakai port host `18080` dan `18000`. `/app` dan sesi live menolak permintaan tanpa login.
-Uji itu menerbitkan cookie sesi dari secret di dalam container.
+The smoke test uses host ports `18080` and `18000`. `/app` and the live session reject
+requests without login. The test mints a session cookie from the secret inside the container.
 
-Untuk login Google sungguhan, isi `.env` di folder repo. File itu tidak di-commit.
-`FIGCRAFT_MCP_API_KEY` sudah bisa diisi dengan `openssl rand -hex 32`.
-Yang wajib diisi dari Google Cloud: client ID, client secret, dan email yang boleh masuk.
-Callback lokal: `http://127.0.0.1:18080/login/google/callback`.
+For a real Google login, fill in `.env` in the repo folder. That file is not committed.
+`FIGCRAFT_MCP_API_KEY` can be filled with `openssl rand -hex 32`.
+The values that must come from Google Cloud are the client ID, client secret, and the emails
+allowed to sign in.
+Local callback: `http://127.0.0.1:18080/login/google/callback`.
 
 ```sh
 scripts/run-local.sh
 ```
 
-Buka `http://127.0.0.1:18080/app/`. Hentikan `figcraft-local` dulu jika smoke test akan memakai port yang sama.
+Open `http://127.0.0.1:18080/app/`. Stop `figcraft-local` first if the smoke test will use
+the same ports.
 
-## Lisensi
+Local MCP, if you need it from this machine, is `http://127.0.0.1:18000/mcp` with the same
+Bearer key. That host port exists only for local runs.
 
-FigCraft: MIT OR Apache-2.0. SuperGateway: MIT. Teks lisensi FigCraft ikut di dalam image.
+## License
+
+FigCraft: MIT OR Apache-2.0. SuperGateway: MIT. The FigCraft license text is included in the
+image.
